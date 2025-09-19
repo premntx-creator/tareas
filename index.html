@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <title>📅 Reporte Diario con Audio</title>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 20px; background: #f4f6f8; }
+    h1 { text-align: center; }
+    #calendar { display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px; margin-top: 20px; }
+    .day { padding: 10px; border: 1px solid #ccc; text-align: center; cursor: pointer; background: white; border-radius: 6px; }
+    .done { background: #a5d6a7 !important; }
+    .missed { background: #ef9a9a !important; }
+    .selected { border: 2px solid #1976d2; }
+    button { margin: 5px; padding: 10px 15px; border: none; border-radius: 5px; cursor: pointer; }
+    button:hover { opacity: 0.9; }
+    #controls { margin-top: 20px; text-align: center; }
+    #reportArea { width: 100%; height: 120px; margin-top: 10px; padding: 10px; border-radius: 6px; border: 1px solid #ccc; }
+    #summary { margin-top: 20px; font-weight: bold; text-align: center; }
+    .record-btn { background: #2196f3; color: white; border: none; padding: 12px 20px; border-radius: 50px; cursor: pointer; font-size: 16px; }
+    .recording { background: red !important; animation: pulse 1s infinite; }
+    @keyframes pulse { 0% { transform: scale(1); } 50% { transform: scale(1.1);} 100% { transform: scale(1); } }
+    #status { margin-top: 10px; font-weight: bold; color: #444; text-align: center; }
+    #extraControls { margin-top: 10px; text-align: center; }
+    .clear-btn { background: #f44336; color:white; }
+    .export-btn { background: #673ab7; color:white; }
+    .word-btn { background: #3f51b5; color:white; }
+    .notif-btn { background: #ff9800; color:white; }
+  </style>
+</head>
+<body>
+  <h1>📅 Reporte Diario con Audio</h1>
+
+  <div id="calendar"></div>
+  <div id="controls">
+    <button onclick="markDay('done')" style="background:#4caf50; color:white;">✔ Marcar como hecho</button>
+    <button onclick="markDay('missed')" style="background:#f44336; color:white;">✘ Marcar como faltó</button>
+  </div>
+
+  <div id="summary"></div>
+
+  <h2>🎤 Reporte de hoy</h2>
+  <div id="controls">
+    <button id="recordBtn" class="record-btn">🎙 Grabar</button>
+    <div id="status">Presiona el botón para grabar</div>
+  </div>
+
+  <textarea id="reportArea" placeholder="Tu reporte aparecerá aquí..."></textarea><br>
+
+  <div id="extraControls">
+    <button class="clear-btn" onclick="clearReport()">🗑 Borrar</button>
+    <button class="export-btn" onclick="saveAsPDF()">📄 Guardar PDF</button>
+    <button class="word-btn" onclick="saveAsWord()">📝 Guardar Word</button>
+    <button class="notif-btn" onclick="activateNotification()">🔔 Activar recordatorio 12:00</button>
+  </div>
+
+  <!-- Librerías externas -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+
+  <script>
+    const calendarEl = document.getElementById('calendar');
+    const reportArea = document.getElementById('reportArea');
+    const summaryEl = document.getElementById('summary');
+    const recordBtn = document.getElementById("recordBtn");
+    const statusEl = document.getElementById("status");
+
+    let selectedDay = null;
+    let records = JSON.parse(localStorage.getItem('records')) || {};
+    let notificationActive = false;
+    let recognition;
+    let isRecording = false;
+
+    function formatDate(year, month, day) {
+      return `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    }
+
+    function buildCalendar() {
+      calendarEl.innerHTML = '';
+      const today = new Date();
+      const year = today.getFullYear();
+      const month = today.getMonth();
+      const firstDay = new Date(year, month, 1).getDay();
+      const daysInMonth = new Date(year, month + 1, 0).getDate();
+
+      for (let i = 0; i < (firstDay === 0 ? 6 : firstDay - 1); i++) {
+        const emptyCell = document.createElement('div');
+        calendarEl.appendChild(emptyCell);
+      }
+
+      for (let d = 1; d <= daysInMonth; d++) {
+        const dateKey = formatDate(year, month, d);
+        const dayEl = document.createElement('div');
+        dayEl.className = 'day';
+        dayEl.textContent = d;
+        if (records[dateKey] === 'done') dayEl.classList.add('done');
+        if (records[dateKey] === 'missed') dayEl.classList.add('missed');
+        dayEl.onclick = () => selectDay(dayEl, dateKey);
+        calendarEl.appendChild(dayEl);
+      }
+      updateSummary();
+    }
+
+    function selectDay(el, dateKey) {
+      [...calendarEl.children].forEach(c => c.classList.remove('selected'));
+      el.classList.add('selected');
+      selectedDay = dateKey;
+    }
+
+    function markDay(status) {
+      if (!selectedDay) return alert('Selecciona un día en el calendario');
+      records[selectedDay] = status;
+      localStorage.setItem('records', JSON.stringify(records));
+      buildCalendar();
+    }
+
+    function updateSummary() {
+      const doneCount = Object.values(records).filter(v => v === 'done').length;
+      const missedCount = Object.values(records).filter(v => v === 'missed').length;
+      summaryEl.textContent = `✔ Hechos: ${doneCount} | ✘ Faltados: ${missedCount}`;
+    }
+
+    // 🎤 Transcripción de voz
+    if ("webkitSpeechRecognition" in window) {
+      recognition = new webkitSpeechRecognition();
+      recognition.lang = "es-ES";
+      recognition.interimResults = false;
+      recognition.continuous = false;
+
+      recognition.onstart = () => {
+        statusEl.textContent = "🎙 Grabando... habla ahora";
+        recordBtn.classList.add("recording");
+        isRecording = true;
+      };
+
+      recognition.onend = () => {
+        statusEl.textContent = "✅ Grabación finalizada";
+        recordBtn.classList.remove("recording");
+        isRecording = false;
+      };
+
+      recognition.onresult = (event) => {
+        const transcript = event.results[0][0].transcript;
+        reportArea.value += transcript + " ";
+      };
+
+      recognition.onerror = (event) => {
+        statusEl.textContent = "⚠ Error: " + event.error;
+        recordBtn.classList.remove("recording");
+        isRecording = false;
+      };
+    } else {
+      alert("Tu navegador no soporta transcripción de voz.");
+    }
+
+    recordBtn.onclick = () => {
+      if (!recognition) return;
+      if (!isRecording) {
+        recognition.start();
+      } else {
+        recognition.stop();
+      }
+    };
+
+    function clearReport() {
+      if (confirm("¿Seguro que quieres borrar el reporte?")) {
+        reportArea.value = "";
+        statusEl.textContent = "🗑 Reporte borrado";
+      }
+    }
+
+    // 📄 Exportar PDF
+    async function saveAsPDF() {
+      if (!reportArea.value.trim()) return alert("El reporte está vacío.");
+      const { jsPDF } = window.jspdf;
+      const doc = new jsPDF();
+      const lines = doc.splitTextToSize(reportArea.value, 180);
+      doc.text(lines, 10, 10);
+      doc.save(`reporte_${new Date().toLocaleDateString()}.pdf`);
+    }
+
+    // 📝 Exportar Word
+    function saveAsWord() {
+      if (!reportArea.value.trim()) return alert("El reporte está vacío.");
+      const blob = new Blob([reportArea.value], { type: "application/msword" });
+      saveAs(blob, `reporte_${new Date().toLocaleDateString()}.doc`);
+    }
+
+    // 🔔 Notificación diaria
+    function activateNotification() {
+      if (notificationActive) {
+        alert("El recordatorio ya está activado.");
+        return;
+      }
+      if (!("Notification" in window)) {
+        alert("Este navegador no soporta notificaciones.");
+        return;
+      }
+      Notification.requestPermission().then(permission => {
+        if (permission === "granted") {
+          setInterval(() => {
+            const now = new Date();
+            if (now.getHours() === 12 && now.getMinutes() === 0) {
+              new Notification("⏰ Recordatorio: haz tu reporte diario de tareas.");
+            }
+          }, 60000);
+          notificationActive = true;
+          alert("Recordatorio activado: recibirás notificación todos los días a las 12:00.");
+        }
+      });
+    }
+
+    buildCalendar();
+  </script>
+</body>
+</html>
